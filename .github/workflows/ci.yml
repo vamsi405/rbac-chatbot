@@ -1,0 +1,29 @@
+name: build-and-test
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create throwaway secret
+        run: echo "JWT_SECRET=$(openssl rand -hex 32)" > .env
+      - name: Build and start
+        run: docker compose up -d --build
+      - name: Wait for Ollama and pull the embedding model
+        run: |
+          for i in $(seq 1 30); do
+            docker compose exec -T ollama ollama list && break
+            sleep 2
+          done
+          docker compose exec -T ollama ollama pull nomic-embed-text
+      - name: Seed demo data
+        run: docker compose exec -T app python -m scripts.seed
+      - name: Run access-control tests
+        run: docker compose exec -T app python -m pytest -q -p no:cacheprovider
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs
