@@ -1,0 +1,41 @@
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_PASSWORD: admin   # demo only
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  ollama:
+    image: ollama/ollama
+    volumes:
+      - models:/root/.ollama
+
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      DB_DSN: postgresql://app_user:app_password@db:5432/postgres
+      ADMIN_DSN: postgresql://postgres:admin@db:5432/postgres   # used by seed only; remove for production
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      LLM_BASE_URL: http://ollama:11434/v1
+      CHAT_MODEL: ${CHAT_MODEL:-qwen3:8b}
+      EMBED_MODEL: nomic-embed-text
+    depends_on:
+      db:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+
+volumes:
+  pgdata:
+  models:
