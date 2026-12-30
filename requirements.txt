@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+psycopg[binary,pool]
+pyjwt
+bcrypt
+openai
+python-dotenv
+pytest
