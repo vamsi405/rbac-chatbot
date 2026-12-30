@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Company Assistant</title>
+<style>
+  :root { --bg:#f4f5fb; --card:#fff; --text:#1c1e2b; --muted:#6b7080; --line:#e3e5ef; --accent:#4f46e5; --soft:#eeedfd; --error:#c62828; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#11121a; --card:#1b1d28; --text:#e8e9f1; --muted:#9a9fb2; --line:#2d3040; --accent:#6d65f0; --soft:#27263f; --error:#ff8a80; }
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--text); height:100vh; height:100dvh; display:flex; justify-content:center; align-items:center; }
+  input, button { font:inherit; color:inherit; }
+  input { width:100%; padding:.75rem .9rem; border:1px solid var(--line); border-radius:10px; background:var(--card); }
+  input:focus, button:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+  button { cursor:pointer; border:1px solid var(--line); border-radius:10px; background:var(--card); padding:.6rem 1rem; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button:disabled { opacity:.5; cursor:default; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; box-shadow:0 10px 30px rgba(0,0,0,.08); }
+  #login { width:min(380px, 92vw); padding:2rem; display:grid; gap:.8rem; }
+  h1 { font-size:1.3rem; margin:0; }
+  .muted { color:var(--muted); font-size:.9rem; margin:0; }
+  #error { color:var(--error); font-size:.9rem; margin:0; min-height:1.2em; }
+  .chips { display:flex; flex-wrap:wrap; gap:.5rem; }
+  .chips button { font-size:.85rem; padding:.35rem .75rem; border-radius:999px; }
+  #chat { width:min(760px, 100vw); height:min(820px, 100%); display:flex; flex-direction:column; overflow:hidden; }
+  header { display:flex; align-items:center; gap:.7rem; padding:.9rem 1.2rem; border-bottom:1px solid var(--line); }
+  header h1 { flex:1; font-size:1.05rem; }
+  #who { background:var(--soft); border-radius:999px; padding:.3rem .8rem; font-size:.85rem; }
+  #log { flex:1; overflow-y:auto; padding:1.2rem; display:flex; flex-direction:column; gap:.8rem; }
+  .msg { max-width:80%; padding:.7rem 1rem; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.5; }
+  .bot { background:var(--soft); align-self:flex-start; border-bottom-left-radius:4px; }
+  .me { background:var(--accent); color:#fff; align-self:flex-end; border-bottom-right-radius:4px; }
+  .fail { border:1px solid var(--error); color:var(--error); align-self:flex-start; }
+  .wait { animation:pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity:.4; } }
+  #suggest { padding:0 1.2rem .8rem; }
+  #ask { display:flex; gap:.6rem; padding:.9rem 1.2rem; border-top:1px solid var(--line); }
+</style>
+</head>
+<body>
+<form id="login" class="card">
+  <h1>Company Assistant</h1>
+  <p class="muted">Sign in to ask about leave and company policies.</p>
+  <input id="u" placeholder="Username" aria-label="Username" autocomplete="username" required>
+  <input id="p" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" required>
+  <p id="error" role="alert"></p>
+  <button class="primary">Sign in</button>
+  <p class="muted">Demo users (remove before real use):</p>
+  <div class="chips" id="demo">
+    <button type="button" data-u="asha">Asha · employee</button>
+    <button type="button" data-u="kiran">Kiran · manager</button>
+    <button type="button" data-u="meena">Meena · HR</button>
+  </div>
+</form>
+
+<main id="chat" class="card" hidden>
+  <header>
+    <h1>Company Assistant</h1>
+    <span id="who"></span>
+    <button id="out">Sign out</button>
+  </header>
+  <div id="log" aria-live="polite"></div>
+  <div class="chips" id="suggest">
+    <button type="button">What is Ravi's leave balance?</button>
+    <button type="button">How many leave days carry forward?</button>
+    <button type="button">What are the salary bands?</button>
+  </div>
+  <form id="ask">
+    <input id="q" placeholder="Type your question..." aria-label="Question" maxlength="2000" autocomplete="off" required>
+    <button class="primary" id="send">Send</button>
+  </form>
+</main>
+
+<script>
+let token = null;
+let session = 0;   // drops replies that arrive after sign-out
+const $ = id => document.getElementById(id);
+
+async function post(url, body) {
+  const headers = {"Content-Type": "application/json"};
+  if (token) headers.Authorization = "Bearer " + token;
+  const res = await fetch(url, {method: "POST", headers, body: JSON.stringify(body)});
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(typeof data.detail === "string" ? data.detail : "Request failed");
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+function show(text, cls) {
+  const div = document.createElement("div");
+  div.className = "msg " + cls;
+  div.textContent = text;   // textContent: replies are never run as HTML
+  $("log").appendChild(div);
+  $("log").scrollTop = $("log").scrollHeight;
+  return div;
+}
+
+function signOut(message) {
+  token = null;
+  session++;
+  $("log").replaceChildren();
+  $("q").value = "";
+  $("send").disabled = false;
+  $("chat").hidden = true;
+  $("login").hidden = false;
+  $("error").textContent = message || "";
+}
+
+$("login").onsubmit = async e => {
+  e.preventDefault();
+  $("error").textContent = "";
+  const username = $("u").value.trim();
+  try {
+    token = (await post("/login", {username, password: $("p").value})).access_token;
+  } catch (err) {
+    $("error").textContent = err.message;
+    return;
+  }
+  // Decoded for display only. The server verifies the token on every request.
+  const claims = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+  $("who").textContent = username + " · " + claims.role;
+  $("p").value = "";
+  $("login").hidden = true;
+  $("chat").hidden = false;
+  show("Hi! Ask me about leave balances or company policies.", "bot");
+  $("q").focus();
+};
+
+$("ask").onsubmit = async e => {
+  e.preventDefault();
+  const q = $("q").value.trim();
+  if (!q || $("send").disabled) return;
+  const mine = session;
+  $("q").value = "";
+  $("send").disabled = true;
+  show(q, "me");
+  const pending = show("Thinking...", "bot wait");
+  try {
+    const data = await post("/chat", {message: q});
+    if (mine !== session) return;
+    pending.textContent = data.answer || "No answer was returned.";
+    pending.className = "msg bot";
+  } catch (err) {
+    if (mine !== session) return;
+    if (err.status === 401) return signOut("Your session expired. Please sign in again.");
+    pending.textContent = err.message;
+    pending.className = "msg fail";
+  }
+  $("send").disabled = false;
+  $("log").scrollTop = $("log").scrollHeight;
+};
+
+$("demo").onclick = e => {
+  const name = e.target.dataset.u;
+  if (name) { $("u").value = name; $("p").value = "demo123"; }
+};
+$("suggest").onclick = e => {
+  if (e.target.tagName === "BUTTON" && !$("send").disabled) {
+    $("q").value = e.target.textContent;
+    $("ask").requestSubmit();
+  }
+};
+$("out").onclick = () => signOut();
+</script>
+</body>
+</html>
